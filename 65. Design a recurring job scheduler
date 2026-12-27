@@ -1,0 +1,104 @@
+import java.util.*;
+import java.math.*;
+import java.util.function.*;
+import java.util.regex.*;
+public class JobScheduler extends Support {
+
+    public static class Job {
+        String id;
+        long interval;
+        long nextAt;
+        boolean cancelled;
+        List<Long> history;
+        public Job(String id, long interval, long nextAt) {
+            this.id = id;
+            this.interval = interval;
+            this.nextAt = nextAt;
+            cancelled = false;
+            history = new ArrayList<>();
+        }
+    }
+
+    Map<String, Job> jobs;
+    PriorityQueue<Job> pq;
+    public JobScheduler() {
+        jobs = new HashMap<>();
+        pq = new PriorityQueue<>((a,b) -> {
+            int cmp = Long.compare(a.nextAt,b.nextAt);
+            if(cmp==0) {
+                return a.id.compareTo(b.id);
+            } else {
+                return cmp;
+            }
+        });
+    }
+    public void add(String jobId, long interval) {
+        add(jobId, interval, 0L);
+    }
+    public void add(String jobId, long interval, long startAt) {
+        if(jobId == null || jobId.isEmpty()) {
+            throw new IllegalArgumentException("Job id is null");
+        }
+        if (interval <= 0 || startAt < 0) {
+            throw new IllegalArgumentException("interval must be > 0 and startAt must be >= 0");
+        }
+        if(jobs.containsKey(jobId)) {
+            throw new IllegalArgumentException("Job id already exists");
+        }
+        Job curJob = new Job(jobId, interval, startAt);
+        jobs.put(jobId, curJob);
+        pq.offer(curJob);
+    }
+
+    public List<Map<String, Object>> due(long now) {
+        return due(now, 100);
+    }
+
+    public List<Map<String, Object>> due(long now, int limit) {
+        if(now <0 || limit<=0) {
+            throw new IllegalArgumentException("Invalid limit");
+        }
+        List<Map<String, Object>> res = new ArrayList<>();
+        while(!pq.isEmpty() && res.size()<limit && pq.peek().nextAt <= now) {
+            Job job = pq.poll();
+            if(job.cancelled) continue;
+            Map<String, Object> entry = new LinkedHashMap<>();
+            entry.put("job_id", job.id);
+            entry.put("scheduled_at", job.nextAt);
+            res.add(entry);
+            job.history.add(job.nextAt);
+
+             // Reschedule next occurrence (guarding against long overflow)
+            if (job.nextAt <= Long.MAX_VALUE - job.interval) {
+                job.nextAt += job.interval;
+                pq.offer(job);
+            }
+        }
+        return res;
+    }
+
+    public boolean cancel(String jobId) {
+        if(jobId == null || jobId.isEmpty()) {
+            throw new IllegalArgumentException("Job id is null");
+        }
+        Job curJob = jobs.get(jobId);
+        if(curJob == null) {
+            return false;
+        }
+        if(curJob.cancelled) return false;
+        curJob.cancelled = true;
+        return true;
+    }
+
+    public List<Long> history(String jobId) {
+        if(jobId == null || jobId.isEmpty()) {
+            throw new IllegalArgumentException("Job id is null");
+        }
+        Job curJob = jobs.get(jobId);
+        if(curJob == null) {
+            throw new NoSuchElementException();
+        }
+        return new ArrayList<>(curJob.history);
+    }
+
+}
