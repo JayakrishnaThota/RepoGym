@@ -1,0 +1,168 @@
+import java.util.*;
+
+public class MeetingCalendar extends Support {
+
+    private static class Meeting {
+        String id;
+        String organizer;
+        long start;
+        long end;
+        TreeMap<String, String> responses = new TreeMap<>(); // invitee -> "pending" | "accepted" | "declined"
+        boolean cancelled = false;
+        long version = 1;
+    }
+
+    private final Map<String, Meeting> meetings = new HashMap<>();
+
+    public MeetingCalendar() {
+    }
+
+    public void create(String id, String organizer, long start, long end, List<String> invitees) {
+        if (id == null || id.isEmpty() || organizer == null || organizer.isEmpty()) {
+            throw new IllegalArgumentException("Meeting id and organizer must be non-empty");
+        }
+        if (start < 0 || end <= start) {
+            throw new IllegalArgumentException("Invalid time interval");
+        }
+        if (invitees == null || meetings.containsKey(id)) {
+            throw new IllegalArgumentException("Invalid invitees or duplicate meeting id");
+        }
+
+        Meeting m = new Meeting();
+        m.id = id;
+        m.organizer = organizer;
+        m.start = start;
+        m.end = end;
+
+        for (String person : invitees) {
+            if (person == null || person.isEmpty()) {
+                throw new IllegalArgumentException("Invitee must be non-empty");
+            }
+            if (!person.equals(organizer)) {
+                m.responses.put(person, "pending");
+            }
+        }
+
+        meetings.put(id, m);
+    }
+
+    public Map<String, Object> snapshot(String id) {
+        Meeting m = getMeeting(id);
+
+        Map<String, Object> snap = new LinkedHashMap<>();
+        snap.put("id", m.id);
+        snap.put("organizer", m.organizer);
+        snap.put("start", m.start);
+        snap.put("end", m.end);
+        snap.put("version", m.version);
+        snap.put("cancelled", m.cancelled);
+        snap.put("responses", new LinkedHashMap<>(m.responses)); // independent copy in sorted key order
+        return snap;
+    }
+
+    public boolean respond(String id, String person, String response, long version) {
+        // 1. Validate arguments & response BEFORE lookup
+        if (id == null || id.isEmpty() || person == null || person.isEmpty()) {
+            throw new IllegalArgumentException("Meeting id and person must be non-empty");
+        }
+        if (!"accepted".equals(response) && !"declined".equals(response)) {
+            throw new IllegalArgumentException("Response must be 'accepted' or 'declined'");
+        }
+
+        // 2. Lookup meeting, then verify invitee permission
+        Meeting m = getMeeting(id);
+        if (!m.responses.containsKey(person)) {
+            throw new SecurityException("Person is not an invitee: " + person);
+        }
+
+        // 3. Cancelled meeting or stale version -> false (no mutation)
+        if (m.cancelled || m.version != version) {
+            return false;
+        }
+
+        m.responses.put(person, response);
+        return true;
+    }
+
+    public long reschedule(String id, String actor, long start, long end) {
+        // 1. Validate arguments & times BEFORE lookup
+        if (id == null || id.isEmpty() || actor == null || actor.isEmpty()) {
+            throw new IllegalArgumentException("Meeting id and actor must be non-empty");
+        }
+        if (start < 0 || end <= start) {
+            throw new IllegalArgumentException("Invalid time interval");
+        }
+
+        // 2. Lookup meeting, verify organizer, reject cancelled
+        Meeting m = getMeeting(id);
+        if (!m.organizer.equals(actor)) {
+            throw new SecurityException("Only the organizer can reschedule");
+        }
+        if (m.cancelled) {
+            throw new IllegalArgumentException("Cannot reschedule a cancelled meeting");
+        }
+
+        // 3. Only bump version & reset responses if the interval actually changed
+        if (m.start != start || m.end != end) {
+            m.start = start;
+            m.end = end;
+            m.version++;
+            m.responses.replaceAll((k, v) -> "pending");
+        }
+        return m.version;
+    }
+
+    public boolean cancel(String id, String actor) {
+        if (id == null || id.isEmpty() || actor == null || actor.isEmpty()) {
+            throw new IllegalArgumentException("Meeting id and actor must be non-empty");
+        }
+
+        Meeting m = getMeeting(id);
+        if (!m.organizer.equals(actor)) {
+            throw new SecurityException("Only the organizer can cancel");
+        }
+        if (m.cancelled) {
+            return false;
+        }
+
+        m.cancelled = true;
+        return true;
+    }
+
+    public List<String> agenda(String person) {
+        if (person == null || person.isEmpty()) {
+            throw new IllegalArgumentException("Person must be non-empty");
+        }
+
+        List<Meeting> active = new ArrayList<>();
+        for (Meeting m : meetings.values()) {
+            if (m.cancelled) continue;
+            if (m.organizer.equals(person) || "accepted".equals(m.responses.get(person))) {
+                active.add(m);
+            }
+        }
+
+        active.sort((a, b) -> {
+            int cmp = Long.compare(a.start, b.start);
+            if (cmp != 0) return cmp;
+            return a.id.compareTo(b.id);
+        });
+
+        List<String> ids = new ArrayList<>();
+        for (Meeting m : active) {
+            ids.add(m.id);
+        }
+        return ids;
+    }
+
+    private Meeting getMeeting(String id) {
+        if (id == null || id.isEmpty()) {
+            throw new IllegalArgumentException("Meeting id must be non-empty");
+        }
+        Meeting m = meetings.get(id);
+        if (m == null) {
+            throw new NoSuchElementException("Unknown meeting id: " + id);
+        }
+        return m;
+    }
+}
