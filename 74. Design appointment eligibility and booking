@@ -1,0 +1,120 @@
+import java.util.*;
+import java.math.*;
+import java.util.function.*;
+import java.util.regex.*;
+public class AppointmentBook extends Support {
+
+    class Slot {
+        String location;
+        String day;
+        long available;
+        long minAge;
+        public Slot(String location, String day, long available, long minAge) {
+            this.location = location;
+            this.day = day;
+            this.available = available;
+            this.minAge = minAge;
+        }
+    }
+
+    class Booking {
+        String slotId;
+        String personId;
+        long age;
+        boolean active;
+        public Booking(String slotId, String personId, long age, boolean active) {
+            this.slotId = slotId;
+            this.personId = personId;
+            this.age = age;
+            this.active = active;
+        }
+    }
+
+    Map<String, Slot> slots;
+    Map<String, Booking> bookings;
+    Map<String, Set<String>> activeDaysByPerson;
+
+
+    public AppointmentBook() {
+        slots = new HashMap();
+        bookings = new HashMap();
+        activeDaysByPerson = new HashMap();
+    }
+    public void addSlot(String slotId, String location, String day, long capacity) {
+        addSlot(slotId, location, day, capacity, 0L);
+    }
+    public void addSlot(String slotId, String location, String day, long capacity, long minAge) {
+        if(capacity<=0 || minAge<0 || slots.containsKey(slotId)) {
+            throw new IllegalArgumentException("Illegal Argument");
+        }
+        slots.put(slotId, new Slot(location, day, capacity, minAge));
+    }
+    public List<String> eligibleSlots(String location, String day, long age) {
+        if(age<0) {
+            throw new IllegalArgumentException("Illegal Argument");
+        }
+        List<String> res = new ArrayList();
+        for(String slotId:slots.keySet()) {
+            Slot val = slots.get(slotId);
+            if(val.location.equals(location) && val.day.equals(day) && val.available > 0 && val.minAge <= age) {
+                res.add(slotId);
+            }
+        }
+        Collections.sort(res);
+        return res;
+    }
+    public boolean book(String bookingId, String slotId, String personId, long age) {
+        if(age<0) {
+            throw new IllegalArgumentException("Illegal Argument");
+        }
+
+        Slot slot = slots.get(slotId);
+        if(slot==null) {
+            throw new NoSuchElementException("Unknown slotId: " + slotId);
+        }
+
+        Booking existing = bookings.get(bookingId);
+        if(existing != null) {
+            if(existing.slotId.equals(slotId) && existing.personId.equals(personId) && existing.age == age) {
+                return existing.active;
+            }
+            throw new IllegalArgumentException("Illegal Argument");
+        }
+
+        Set<String> bookedDays = activeDaysByPerson.get(personId);
+        boolean alreadyBookedToday = bookedDays != null && bookedDays.contains(slot.day);
+        if (age < slot.minAge || slot.available <= 0 || alreadyBookedToday) {
+            return false;
+        }
+
+        slot.available--;
+        activeDaysByPerson.computeIfAbsent(personId, k-> new HashSet<>()).add(slot.day);
+        bookings.put(bookingId, new Booking(slotId, personId, age, true));
+        return true;
+    }
+    public boolean cancel(String bookingId) {
+        Booking booking = bookings.get(bookingId);
+        if(booking == null || !booking.active) {
+            return false;
+        }
+        booking.active = false;
+        Slot slot = slots.get(booking.slotId);
+        slot.available++;
+
+        Set<String> bookedDays = activeDaysByPerson.get(booking.personId);
+        if (bookedDays != null) {
+            bookedDays.remove(slot.day);
+        }
+        return true;
+    }
+    public void replenish(String slotId, long amount) {
+        if (amount <= 0) {
+            throw new IllegalArgumentException("amount must be positive");
+        }
+        Slot slot = slots.get(slotId);
+        if (slot == null) {
+            throw new NoSuchElementException("Unknown slotId: " + slotId);
+        }
+        slot.available += amount;
+    }
+}
