@@ -1,0 +1,104 @@
+import java.util.*;
+
+public class PaymentLedger extends Support {
+
+    private record Transfer(String src, String dst, long amount) {}
+
+    private Map<String, Long> balances = new LinkedHashMap<>();
+    private Map<String, List<Transfer>> seenTransfers = new HashMap<>();
+    private Map<String, Map<String, Long>> seenSnapshots = new HashMap<>();
+
+    public PaymentLedger(Map<String, ?> initialBalances) {
+        if (initialBalances == null) {
+            throw new IllegalArgumentException("Balances cannot be null");
+        }
+        for (String account : initialBalances.keySet()) {
+            if (account == null || account.isEmpty()) {
+                throw new IllegalArgumentException("Invalid account name");
+            }
+            Object obj = initialBalances.get(account);
+            if (!(obj instanceof Integer || obj instanceof Long)) {
+                throw new IllegalArgumentException("Balance must be an integer");
+            }
+            long amount = ((Number) obj).longValue();
+            if (amount < 0) {
+                throw new IllegalArgumentException("Balance cannot be negative");
+            }
+            balances.put(account, amount);
+        }
+    }
+
+    public long balance(String account) {
+        if (account == null || account.isEmpty()) {
+            throw new IllegalArgumentException("Invalid account name");
+        }
+        if (!balances.containsKey(account)) {
+            throw new NoSuchElementException("Unknown account: " + account);
+        }
+        return balances.get(account);
+    }
+
+    public Map<String, Object> submit(String batchId, List<?> transfers) {
+        // 1. Validate all argument shapes first
+        if (batchId == null || batchId.isEmpty() || transfers == null) {
+            throw new IllegalArgumentException("Invalid batchId or transfers");
+        }
+
+        List<Transfer> parsed = new ArrayList<>();
+        for (Object item : transfers) {
+            if (!(item instanceof List<?> t) || t.size() != 3) {
+                throw new IllegalArgumentException("Each transfer must be [src, dst, amount]");
+            }
+            if (!(t.get(0) instanceof String src) || src.isEmpty()
+                    || !(t.get(1) instanceof String dst) || dst.isEmpty()
+                    || !(t.get(2) instanceof Integer || t.get(2) instanceof Long)) {
+                throw new IllegalArgumentException("Invalid transfer field");
+            }
+            long amount = ((Number) t.get(2)).longValue();
+            if (src.equals(dst) || amount <= 0) {
+                throw new IllegalArgumentException("Self-transfer or non-positive amount");
+            }
+            parsed.add(new Transfer(src, dst, amount));
+        }
+
+        // 2. Check idempotency / replay BEFORE account or balance checks
+        if (seenTransfers.containsKey(batchId)) {
+            if (!seenTransfers.get(batchId).equals(parsed)) {
+                throw new IllegalArgumentException("Batch ID reused with different transfers");
+            }
+            return buildResult(batchId, parsed.size(), seenSnapshots.get(batchId));
+        }
+
+        // 3. Check all accounts exist
+        for (Transfer t : parsed) {
+            if (!balances.containsKey(t.src()) || !balances.containsKey(t.dst())) {
+                throw new NoSuchElementException("Unknown account in transfer");
+            }
+        }
+
+        // 4. Simulate in order on a scratch copy (all-or-nothing rollback)
+        Map<String, Long> copy = new LinkedHashMap<>(balances);
+        for (Transfer t : parsed) {
+            long srcBal = copy.get(t.src());
+            if (srcBal < t.amount()) {
+                throw new IllegalArgumentException("Insufficient funds in " + t.src());
+            }
+            copy.put(t.src(), srcBal - t.amount());
+            copy.put(t.dst(), copy.get(t.dst()) + t.amount());
+        }
+
+        // 5. Commit atomically & store frozen snapshot for future replays
+        balances = copy;
+        seenTransfers.put(batchId, parsed);
+        seenSnapshots.put(batchId, new LinkedHashMap<>(copy));
+        return buildResult(batchId, parsed.size(), copy);
+    }
+
+    private Map<String, Object> buildResult(String batchId, int count, Map<String, Long> snap) {
+        Map<String, Object> res = new LinkedHashMap<>();
+        res.put("batch_id", batchId);
+        res.put("transfers", count);
+        res.put("balances", new LinkedHashMap<>(snap));
+        return res;
+    }
+}
